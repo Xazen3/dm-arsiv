@@ -1,0 +1,47 @@
+name: APK derle (bulutta, yerelde SDK yok)
+
+# Kullanim: Bu klasoru (instagram-arsiv) bir GitHub reposuna pushla,
+# Actions sekmesinde "APK derle" calisir, alttaki artifact'tan debug APK iner.
+# Telefona kur, uygulamadan "Kendini test et"e bas.
+
+on:
+  push:
+    paths:
+      - "android-app/**"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK kur (sadece gerekenler, emulator yok)
+        uses: android-actions/setup-android@v3
+
+      - name: Platform + build-tools indir
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Gradle kur + wrapper uret
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: APK derle
+        working-directory: android-app
+        run: |
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          ./gradlew assembleDebug --no-daemon
+
+      - name: APK'yi artifact olarak yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dm-arsiv-debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
