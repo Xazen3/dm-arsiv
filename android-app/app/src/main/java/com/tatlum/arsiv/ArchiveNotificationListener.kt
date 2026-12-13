@@ -37,6 +37,7 @@ class ArchiveNotificationListener : NotificationListenerService() {
         instance = this
         synchronized(counts) { counts.clear() }
         ArchiveStore.flushAsync(this)
+        BridgeClient.start(this)
     }
 
     override fun onListenerDisconnected() {
