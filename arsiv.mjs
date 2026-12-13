@@ -4,7 +4,7 @@
 // Yerel mesaj asla silinmez; uzaktan silinme remote_missing olarak isaretlenir.
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, appendFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, appendFileSync, existsSync, writeFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
@@ -37,6 +37,32 @@ const sha = s => createHash("sha256").update(s).digest("hex");
 const nowISO = () => new Date().toISOString();
 const slug = s => (String(s || "bilinmeyen").trim().replace(/[^\w\- ]+/gu, "")
   .replace(/\s+/g, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 48)) || "bilinmeyen";
+
+// --- Telefon köprüsü (bridge): uygulama <-> motor komut kanalı ---
+// Komutlar: veri/bridge/commands.jsonl (CLI yazar, serve teslim eder)
+// Sonuçlar: veri/bridge/results.jsonl (serve yazar, CLI okur)
+// Durumlar: veri/bridge/status/<cihaz>.json (serve yazar)
+const BRIDGE_DIR = join(ROOT, "veri", "bridge");
+const BRIDGE_CMDS = join(BRIDGE_DIR, "commands.jsonl");
+const BRIDGE_RESULTS = join(BRIDGE_DIR, "results.jsonl");
+mkdirSync(join(BRIDGE_DIR, "status"), { recursive: true });
+
+function readJsonl(file) {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split(/\n/).map(s => s.trim()).filter(Boolean)
+    .map(s => { try { return JSON.parse(s); } catch { return null; } }).filter(Boolean);
+}
+const sanitizeDevice = s => String(s || "telefon").replace(/[^\w.\-]/g, "_").slice(0, 64) || "telefon";
+function bridgeQueueCommand(cmdName, target = "all") {
+  const cmd = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cmd: cmdName, target, created_at: nowISO() };
+  appendFileSync(BRIDGE_CMDS, JSON.stringify(cmd) + "\n", "utf8");
+  return cmd;
+}
+function bridgeAuthOk(req, u) {
+  const expected = process.env.BRIDGE_TOKEN || "";
+  if (!expected) return true;
+  return req.headers["x-bridge-token"] === expected || u.searchParams.get("token") === expected;
+}
 
 function parseTs(ev) {
   const raw = ev.timestamp ?? ev.ts ?? Date.now();
@@ -182,6 +208,7 @@ if (cmd === "ingest") {
 } else if (cmd === "serve") {
   const port = Number(arg) || 8787;
   const token = process.env.VERIFY_TOKEN || "degistir-bunu";
+  const deliveredCmds = new Set();
   http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://x");
     if (req.method === "GET" && u.pathname === "/webhook") {
@@ -201,8 +228,72 @@ if (cmd === "ingest") {
       try { console.log(await ingestAny(JSON.parse(body), {})); } catch (e) { console.error(e); }
       res.writeHead(200); return res.end("OK");
     }
+    // --- Köprü uçları ---
+    if (req.method === "POST" && u.pathname === "/bridge/status") { // telefon kalp atışı + komut teslimi
+      if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
+      let body = "";
+      for await (const ch of req) body += ch;
+      try {
+        const st = JSON.parse(body || "{}");
+        const device = sanitizeDevice(st.device);
+        writeFileSync(join(BRIDGE_DIR, "status", device + ".json"), JSON.stringify({ ...st, server_seen_at: nowISO() }, null, 2));
+        const pending = readJsonl(BRIDGE_CMDS)
+          .filter(c => !deliveredCmds.has(c.id) && (!c.target || c.target === "all" || c.target === device));
+        for (const c of pending) deliveredCmds.add(c.id);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ commands: pending }));
+      } catch (e) { res.writeHead(400); return res.end(String(e)); }
+    }
+    if (req.method === "POST" && u.pathname === "/bridge/result") { // komut sonucu
+      if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
+      let body = "";
+      for await (const ch of req) body += ch;
+      try {
+        appendFileSync(BRIDGE_RESULTS, JSON.stringify({ ...JSON.parse(body || "{}"), server_seen_at: nowISO() }) + "\n", "utf8");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: true }));
+      } catch (e) { res.writeHead(400); return res.end(String(e)); }
+    }
+    if (req.method === "POST" && u.pathname === "/bridge/command") { // HTTP ile komut birak (CLI dosyasiz yol)
+      if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
+      let body = "";
+      for await (const ch of req) body += ch;
+      try {
+        const b = JSON.parse(body || "{}");
+        const allowed = ["ping", "get_status", "scan_notifications", "self_test"];
+        if (!allowed.includes(b.cmd)) { res.writeHead(400); return res.end("bilinmeyen komut: " + b.cmd); }
+        const cmd = bridgeQueueCommand(b.cmd, b.target || "all");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: true, id: cmd.id }));
+      } catch (e) { res.writeHead(400); return res.end(String(e)); }
+    }
+    if (req.method === "GET" && u.pathname === "/bridge/status") { // tarayici/curl ile durum gor
+      if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
+      const dir = join(BRIDGE_DIR, "status");
+      const devices = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".json"))
+        .map(f => { try { return JSON.parse(readFileSync(join(dir, f), "utf8")); } catch { return null; } }).filter(Boolean) : [];
+      const results = readJsonl(BRIDGE_RESULTS).slice(-20);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ devices, results }, null, 2));
+    }
     res.writeHead(404); res.end("not found");
   }).listen(port, () => console.log(`arsiv dinliyor: http://localhost:${port}/webhook (POST/GET) + /ingest`));
+} else if (cmd === "bridge-send") {
+  const name = arg || "ping";
+  const target = arg2 || "all";
+  const cmdObj = bridgeQueueCommand(name, target);
+  console.log("komut kuyruga atildi:", JSON.stringify(cmdObj));
+  console.log("serve calisiyorsa telefon en gec ~15 sn icinde alir; sonuc icin: node arsiv.mjs bridge-status");
+} else if (cmd === "bridge-status") {
+  const dir = join(BRIDGE_DIR, "status");
+  const files = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith(".json")) : [];
+  if (!files.length) console.log("(henuz cihaz durumu yok — telefonun serve adresine ulasabildiginden emin ol)");
+  for (const f of files) {
+    try { console.log("---", f, "---"); console.log(readFileSync(join(dir, f), "utf8")); } catch {}
+  }
+  const results = readJsonl(BRIDGE_RESULTS).slice(-10);
+  console.log("--- son komut sonuclari ---");
+  for (const r of results) console.log(JSON.stringify(r));
 } else {
-  console.log("kullanim: node arsiv.mjs ingest <dosya.jsonl> [--download-media] | mark-missing --chat-id <id> <ids.txt> | search <kelime> | stats | serve [port]");
+  console.log("kullanim: node arsiv.mjs ingest <dosya.jsonl> [--download-media] | mark-missing --chat-id <id> <ids.txt> | search <kelime> | stats | serve [port] | bridge-send <ping|get_status|scan_notifications|self_test> [cihaz] | bridge-status");
 }
