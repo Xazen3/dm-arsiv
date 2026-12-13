@@ -31,10 +31,10 @@ uygulamada `http://<bilgisayar-ip>:8787/ingest` yaz.)
 Minimal bir SDK imajı sıkıştırılmış ~0.5-1.8 GB; şişkin "her şey dahil" imajlar 5.5 GB'a kadar çıkar.
 Emulator sistem imajı (~2 GB) bu iş için gereksiz — gerçek telefon var.
 
-> Not: Geliştirme kum havuzumuz telefon üzerinde (aarch64, Java/Docker yok),
-> o yüzden APK burada derlenemedi ve **gerçek cihaz testi yapılmadı**.
-> Sunucu ucu sahte olaylarla test edildi; cihaz testi, APK kurulunca
-> uygulamadaki gömülü "Kendini test et" ile yapılacak.
+> Not: Geliştirme kum havuzu aarch64 (Java/Docker yok) olduğu için derleme
+> GitHub Actions'ta yapıldı ve başarılı APK artifact'ı üretildi.
+> **Gerçek cihaz testi yapılmadı** — cihaz testi, APK kurulunca uygulamadaki
+> "Kendini test et" ve "GERÇEK TEST: aktif Instagram bildirimlerini tara" ile yapılacak.
 
 ## 3) Telefonda izinler
 1. Uygulamayı aç → **"Bildirim erişimi ayarlarını aç"** → "DM Arşiv"i aç.
@@ -47,6 +47,21 @@ Emulator sistem imajı (~2 GB) bu iş için gereksiz — gerçek telefon var.
 - Motorda: `node arsiv.mjs stats` ve `node arsiv.mjs search <kelime>`
 - Sunucu kapalıysa mesajlar uygulamanın özel alanında kuyruğa girer,
   motor açılınca otomatik gönderilir (çift kayıt çekirdekte engellenir).
+
+## Köprü (uzaktan kontrol) — uygulama ↔ motor
+Uygulama, motor adresine 15 sn'de bir durum gönderir (`POST /bridge/status`)
+ve bekleyen komutları alır. Motor tarafında komut bırakmak:
+```bash
+node arsiv.mjs serve 8787                      # motoru çalıştır
+node arsiv.mjs bridge-send ping                # komut: ping | get_status | scan_notifications | self_test
+node arsiv.mjs bridge-status                   # cihaz durumu + son komut sonuçları
+```
+- `scan_notifications`: telefon şu an asılı Instagram bildirimlerini tarar (GERÇEK TEST ile aynı).
+- `get_status`: dinleyici açık/bağlı mı, Instagram kurulu mu, kaç mesaj yakalandı, son mesajlar.
+- Telefonun motor adresi uygulamadaki "Motor sunucusu" kartındandır; aynı Wi-Fi şart
+  (veya Termux ile aynı cihazda `127.0.0.1`). Bulut üzerinden uzaktan kontrol bu haliyle yok.
+- İsteğe bağlı güvenlik: motorda `BRIDGE_TOKEN=...` env'i set et, aynı token'ı
+  uygulamada "Köprü token'ı"na yaz. Set etmezsen köprü LAN'da açık kalır — güvenmediğin ağda kullanma.
 
 ## Bilinen sınırlar (dürüst liste)
 - Sohbet **ekranda açıkken** gelen mesaj için bildirim düşmeyebilir → yakalanmaz.
