@@ -59,7 +59,7 @@ class ArchiveNotificationListener : NotificationListenerService() {
     private fun buildEvents(sbn: StatusBarNotification, onlyFresh: Boolean = true): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
         val style = try {
-            NotificationCompat.extractMessagingStyleFromNotification(sbn.notification)
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification)
         } catch (_: Exception) { null }
 
         if (style != null && style.messages.isNotEmpty()) {
