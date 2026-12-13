@@ -31,6 +31,24 @@ object ArchiveStore {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SERVER_URL, url).apply()
     }
 
+    const val KEY_BRIDGE_TOKEN = "bridge_token"
+
+    fun bridgeToken(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_BRIDGE_TOKEN, "")?.trim().orEmpty()
+
+    fun setBridgeToken(ctx: Context, token: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_BRIDGE_TOKEN, token.trim()).apply()
+    }
+
+    /** Son kopru (bridge) kalp atisinin sonucu: "ok:<ts>" / "err:<ts>:<msg>" — arayuzde gosterilir. */
+    fun lastBridgeInfo(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("last_bridge_info", "") ?: ""
+
+    fun setLastBridgeInfo(ctx: Context, info: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("last_bridge_info", info).apply()
+    }
+
     /** Olaylari kuyruga ekler ve gondermeyi dener (arka planda). */
     fun enqueue(ctx: Context, events: List<JSONObject>, recordHistory: Boolean = true) {
         if (events.isEmpty()) return
