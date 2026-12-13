@@ -72,7 +72,7 @@ class ArchiveNotificationListener : NotificationListenerService() {
                 saveCount(key, style.messages.size)
 
                 for (msg in fresh) {
-                    val sender = msg.senderPerson?.name?.toString()?.takeIf { it.isNotBlank() }
+                    val sender = msg.sender?.toString()?.takeIf { it.isNotBlank() }
                         ?: sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
                         ?: "Bilinmeyen"
                     val text = msg.text?.toString().orEmpty()
