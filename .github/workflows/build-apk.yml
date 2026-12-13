@@ -23,11 +23,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Android SDK kur (sadece gerekenler, emulator yok)
-        uses: android-actions/setup-android@v3
-
-      - name: Platform + build-tools indir
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      # NOT: android-actions/setup-android@v3, kaldirilmis "tools" paketini
+      # kurmaya calistigi icin patliyor. ubuntu runner'da SDK zaten hazir
+      # (/usr/local/lib/android/sdk), dogrudan sdkmanager kullaniyoruz.
+      - name: Platform + build-tools indir (emulator yok)
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME" || true
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Gradle kur + wrapper uret
         uses: gradle/actions/setup-gradle@v4
