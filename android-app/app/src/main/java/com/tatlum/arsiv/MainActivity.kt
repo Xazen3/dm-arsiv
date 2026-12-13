@@ -2,13 +2,17 @@ package com.tatlum.arsiv
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -19,162 +23,276 @@ import java.util.TimeZone
 class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
+    private lateinit var bridgeView: TextView
     private val main = Handler(Looper.getMainLooper())
+
+    private val cIndigo = Color.parseColor("#4F46E5")
+    private val cPink = Color.parseColor("#DB2777")
+    private val cGreen = Color.parseColor("#059669")
+    private val cAmber = Color.parseColor("#D97706")
+    private val cSlate = Color.parseColor("#334155")
+    private val cDark = Color.parseColor("#1E293B")
+    private val cMuted = Color.parseColor("#64748B")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
+        val dp = resources.displayMetrics.density
+        fun pd(v: Float) = (v * dp).toInt()
+
+        // Kök: kaydırılabilir dikey düzen
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setPadding(pd(16f), pd(16f), pd(16f), pd(24f))
+            setBackgroundColor(Color.parseColor("#F1F5F9"))
         }
+        val scroll = ScrollView(this).apply { addView(root) }
 
-        val title = TextView(this).apply {
-            text = "DM Arşiv\n"
-            textSize = 22f
+        // --- Başlık bandı (gradyan) ---
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pd(20f), pd(22f), pd(20f), pd(22f))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(cIndigo, cPink)
+            ).apply { cornerRadius = pd(18f).toFloat() }
         }
-        val info = TextView(this).apply {
-            text = """
-                Kurulum:
-                1) "Bildirim erişimini aç" ile bu uygulamayı açin.
-                2) Instagram bildirim önizlemesi mesaj metnini göstersin.
-                3) Motoru başlatın:  node arsiv.mjs serve 8787
-                   Aynı Wi-Fi'deyse URL'ye bilgisayar IP'sini yazın.
-                4) Pil optimizasyonundan bu uygulamayı hariç tutun.
+        header.addView(TextView(this).apply {
+            text = "🌙 DM Arşiv"
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        header.addView(TextView(this).apply {
+            text = "Instagram DM'lerini, silinseler bile, senin telefonunda saklar."
+            textSize = 13f
+            setTextColor(Color.parseColor("#E0E7FF"))
+            setPadding(0, pd(4f), 0, 0)
+        })
+        root.addView(header)
+        root.addView(spacer(pd(14f)))
 
-                Önce "Kendini test et"e basın: dinleyicinin açık olup
-                olmadığını ve sunucuya sahte mesajın ulaşıp ulaşmadığını gösterir.
-                Test mesajı "TEST - kendini test" sohbetine düşer.
-
-                GERÇEK TEST: Instagram'dan kendine/asistan hesaptan bir DM at,
-                bildirim düşünce "Instagram bildirimlerini tara"ya bas.
-                Ekranda gönderen+mesaj görünürse dinleyici gerçekten çalışıyor demektir.
-                (Hesap şifresi gerekmez; eski mesajlar çekilemez, sadece o andan
-                sonra düşen bildirimler yakalanır. Tek bakışlık fotoğraf gelmez.)
-            """.trimIndent()
-            textSize = 14f
-        }
-
+        // --- Durum kartı ---
+        root.addView(cardTitle("📊 Durum"))
         statusView = TextView(this).apply {
-            textSize = 15f
+            textSize = 14f
+            setTextColor(cDark)
+            setBackgroundColor(Color.WHITE)
+            setPadding(pd(16f), pd(14f), pd(16f), pd(14f))
+            background = rounded(Color.WHITE, pd(14f))
             text = statusText()
         }
+        root.addView(statusView)
+        root.addView(spacer(pd(14f)))
 
+        // --- Köprü kartı ---
+        root.addView(cardTitle("🌉 Telefon ↔ Motor köprüsü"))
+        bridgeView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(cSlate)
+            setPadding(pd(16f), pd(12f), pd(16f), pd(12f))
+            background = rounded(Color.WHITE, pd(14f))
+            text = bridgeText()
+        }
+        root.addView(bridgeView)
+        root.addView(spacer(pd(8f)))
+        root.addView(styledButton("🔄 Köprüyü şimdi sorgula", cIndigo) {
+            refreshStatus("\n⏳ Köprü sorgulanıyor…")
+            BridgeClient.heartbeatAsync(this@MainActivity) {
+                main.post { refreshStatus() }
+            }
+        })
+        root.addView(spacer(pd(14f)))
+
+        // --- Bağlantı kartı ---
+        root.addView(cardTitle("🔌 Motor sunucusu"))
+        val connCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pd(16f), pd(12f), pd(16f), pd(16f))
+            background = rounded(Color.WHITE, pd(14f))
+        }
+        connCard.addView(TextView(this).apply {
+            text = "Motor adresi (aynı Wi-Fi'de bilgisayarının IP'si):\nör. http://192.168.1.20:8787/ingest"
+            textSize = 12f
+            setTextColor(cMuted)
+        })
         val urlInput = EditText(this).apply {
             hint = ArchiveStore.DEFAULT_URL
             setText(ArchiveStore.serverUrl(this@MainActivity))
+            setSingleLine(true)
+            textSize = 13f
         }
-        val saveBtn = Button(this).apply {
-            text = "Sunucu adresini kaydet"
-            setOnClickListener {
-                ArchiveStore.setServerUrl(this@MainActivity, urlInput.text.toString().trim())
-                text = "Kaydedildi ✓"
-                refreshStatus()
-            }
+        connCard.addView(urlInput)
+        val tokenInput = EditText(this).apply {
+            hint = "Köprü token'ı (opsiyonel, motorda BRIDGE_TOKEN ile aynı)"
+            setText(ArchiveStore.bridgeToken(this@MainActivity))
+            setSingleLine(true)
+            textSize = 13f
         }
-        val openBtn = Button(this).apply {
-            text = "Bildirim erişimi ayarlarını aç"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }
-        }
-        val testBtn = Button(this).apply {
-            text = "🌙 Kendini test et (sahte mesaj gönder)"
-            setOnClickListener { runSelfTest() }
-        }
-        val realTestBtn = Button(this).apply {
-            text = "🔍 GERÇEK TEST: aktif Instagram bildirimlerini tara"
-            setOnClickListener { runRealInstagramTest() }
-        }
-        val openInstaBtn = Button(this).apply {
-            text = "Instagram'ı aç"
-            setOnClickListener {
-                val launch = packageManager.getLaunchIntentForPackage("com.instagram.android")
-                if (launch != null) startActivity(launch)
-                else refreshStatus("\n❌ Instagram kurulu görünmüyor (com.instagram.android)")
-            }
-        }
+        connCard.addView(tokenInput)
+        connCard.addView(styledButton("💾 Adresi + token'ı kaydet", cSlate) {
+            ArchiveStore.setServerUrl(this@MainActivity, urlInput.text.toString().trim())
+            ArchiveStore.setBridgeToken(this@MainActivity, tokenInput.text.toString().trim())
+            BridgeClient.heartbeatAsync(this@MainActivity) { main.post { refreshStatus() } }
+            refreshStatus("\n💾 Kaydedildi. Köprü sorgulanıyor…")
+        })
+        root.addView(connCard)
+        root.addView(spacer(pd(14f)))
 
-        root.addView(title); root.addView(info); root.addView(statusView)
-        root.addView(urlInput); root.addView(saveBtn); root.addView(openBtn); root.addView(testBtn)
-        root.addView(realTestBtn); root.addView(openInstaBtn)
-        setContentView(root)
+        // --- Testler ---
+        root.addView(cardTitle("🧪 Testler"))
+        root.addView(styledButton("🌙 Kendini test et (sahte mesaj)", cAmber) { runSelfTest() })
+        root.addView(spacer(pd(8f)))
+        root.addView(styledButton("🔍 GERÇEK TEST: aktif Instagram bildirimlerini tara", cPink) {
+            runRealInstagramTest()
+        })
+        root.addView(spacer(pd(14f)))
+
+        // --- Kısayollar ---
+        root.addView(cardTitle("⚙️ Ayarlar & kısayollar"))
+        root.addView(styledButton("🔔 Bildirim erişimi ayarlarını aç", cIndigo) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
+        root.addView(spacer(pd(8f)))
+        root.addView(styledButton("📸 Instagram'ı aç", cGreen) {
+            val launch = packageManager.getLaunchIntentForPackage("com.instagram.android")
+            if (launch != null) startActivity(launch)
+            else refreshStatus("\n❌ Instagram kurulu görünmüyor (com.instagram.android)")
+        })
+        root.addView(spacer(pd(18f)))
+
+        // --- Bilgi ---
+        root.addView(TextView(this).apply {
+            text = """
+                Nasıl çalışıyor?
+                • Bildirim erişimini açınca Instagram bildirimleri arka planda otomatik yakalanır.
+                • Mesajlar kuyruğa girer; motor (node arsiv.mjs serve) açıksa ona, değilse açılınca gönderilir.
+                • Köprü: motorda "bridge-send scan_notifications" yazarsan bu telefon uzaktan tarama yapar, sonucu bridge-status ile görürsün.
+                • GERÇEK TEST için başka hesaptan kendine DM at, bildirim düşünce düğmeye bas.
+
+                Sınırlar: eski mesajlar çekilemez; sohbet açıkken/sessizdeyken bildirim düşmezse yakalanmaz; tek bakışlık fotoğraf gelmez.
+            """.trimIndent()
+            textSize = 12f
+            setTextColor(cMuted)
+            setLineSpacing(0f, 1.25f)
+        })
+
+        setContentView(scroll)
+        BridgeClient.start(this)
     }
 
     override fun onResume() {
         super.onResume()
-        refreshStatus()
+        if (::statusView.isInitialized) refreshStatus()
     }
 
-    private fun isListenerEnabled(): Boolean {
-        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
-        return enabled.split(":").any { it.startsWith(packageName) }
+    // ---------- yardımcı görünüm kurucu ----------
+    private fun spacer(h: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, h) }
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            setStroke((1 * resources.displayMetrics.density).toInt(), Color.parseColor("#E2E8F0"))
+        }
+
+    private fun cardTitle(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 15f
+        setTextColor(cDark)
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(0, 0, 0, (6 * resources.displayMetrics.density).toInt())
     }
 
-    private fun isInstagramInstalled(): Boolean = try {
-        packageManager.getPackageInfo("com.instagram.android", 0); true
-    } catch (_: Exception) { false }
+    private fun styledButton(text: String, color: Int, onClick: () -> Unit): Button {
+        val dp = resources.displayMetrics.density
+        return Button(this).apply {
+            this.text = text
+            this.textSize = 14f
+            setTextColor(Color.WHITE)
+            setAllCaps(false)
+            setPadding(pd(dp, 14f), pd(dp, 12f), pd(dp, 14f), pd(dp, 12f))
+            background = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = pd(dp, 12f).toFloat()
+            }
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
+
+    private fun pd(dp: Float, v: Float) = (v * dp).toInt()
+
+    // ---------- durum metinleri ----------
+    private fun bridgeText(): String {
+        val info = ArchiveStore.lastBridgeInfo(this)
+        val base = BridgeClient.bridgeBase(this)
+        val tokenVar = if (ArchiveStore.bridgeToken(this).isBlank()) "yok (açık LAN kabul edilir)"
+                       else "ayarlı ✅"
+        val last = when {
+            info.isBlank() -> "henüz denenmedi — \"Köprüyü şimdi sorgula\"ya bas"
+            info.startsWith("ok:") -> {
+                val ts = info.removePrefix("ok:").substringBefore(":")
+                val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+                "✅ Motora ulaşılıyor (son: ${fmt.format(Date(ts.toLongOrNull() ?: 0L))})"
+            }
+            else -> "❌ Motora ulaşılamıyor — motoru başlat (" + "node arsiv.mjs serve 8787) ve adresi kontrol et"
+        }
+        return "Köprü adresi: $base\nToken: $tokenVar\nSon kalp atışı: $last\n" +
+            "Komutlar motordan: bridge-send <ping|get_status|scan_notifications|self_test>"
+    }
 
     private fun statusText(extra: String = ""): String {
-        val listener = if (isListenerEnabled()) "✅ Bildirim dinleyici açık" else "❌ Bildirim dinleyici KAPALI"
+        val listener = if (BridgeClient.isListenerEnabled(this)) "✅ Bildirim dinleyici açık" else "❌ Bildirim dinleyici KAPALI"
         val connected = ArchiveNotificationListener.instance != null
-        val insta = if (isInstagramInstalled()) "✅ Instagram kurulu" else "❌ Instagram YOK"
+        val insta = if (BridgeClient.isInstagramInstalled(this)) "✅ Instagram kurulu" else "❌ Instagram YOK"
         val server = ArchiveStore.serverUrl(this)
         val queued = ArchiveStore.queueSize(this)
         val captured = ArchiveStore.capturedCount(this)
         val recent = ArchiveStore.recentCaptured(this, 5)
         val recentTxt = if (recent.isEmpty()) "(henüz gerçek mesaj yakalanmadı)"
                         else recent.joinToString("\n")
-        return "\n$listener | Dinleyici bağlı: ${if (connected) "✅" else "❌"}\n" +
-            "$insta\nSunucu: $server\nKuyruktaki mesaj: $queued\n" +
-            "Yakalanan gerçek mesaj: $captured\nSon yakalananlar:\n$recentTxt$extra\n"
-    }
-
-    /**
-     * GERÇEK TEST: Telefonda şu an asılı Instagram bildirimlerini dinleyicinin
-     * kendi parser'ıyla çözer. DM bildirimi varsa gönderen+metin ekrana gelir
-     * ve olaylar kuyruğa/sunucuya (dedup'lı) gönderilir.
-     * Not: Bu, hesaba giriş yapıp eski mesajları çekmez; sadece bildirimden yakalar.
-     */
-    private fun runRealInstagramTest() {
-        if (!isInstagramInstalled()) {
-            refreshStatus("\n❌ Instagram kurulu değil — önce Instagram'ı kur/giriş yap.")
-            return
-        }
-        if (!isListenerEnabled()) {
-            refreshStatus("\n❌ Bildirim erişimi kapalı — üstteki düğmeden aç.")
-            return
-        }
-        val svc = ArchiveNotificationListener.instance
-        if (svc == null) {
-            refreshStatus("\n⚠️ Dinleyici ayarlarda açık ama bağlı değil. Ayarlardan kapatıp tekrar aç, sonra dene.")
-            return
-        }
-        try {
-            val actives = svc.activeNotifications
-                .filter { it.packageName == "com.instagram.android" }
-                .filter { (it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) == 0 }
-            if (actives.isEmpty()) {
-                refreshStatus("\n⚠️ Şu an aktif Instagram bildirimi yok. Başka hesaptan kendine DM at, bildirim düşünce tekrar bas. (Sohbet açıkken bildirim düşmeyebilir.)")
-                return
-            }
-            val found = actives.flatMap { svc.parseAllForTest(it) }
-            if (found.isEmpty()) {
-                refreshStatus("\n⚠️ Instagram bildirimi var ama mesaj metni çözülemedi (fotoğraf bildirimi olabilir?).")
-                return
-            }
-            ArchiveStore.enqueue(this, found)
-            val lines = found.take(10).joinToString("\n") {
-                "• ${it.optString("sender_name")}: ${it.optString("text")}"
-            }
-            refreshStatus("\n✅ GERÇEK TEST OK — ${found.size} mesaj çözüldü:\n$lines\n(Sunucuya gönderildi/kuyruğa alındı; motorda search ile bak.)")
-        } catch (e: Exception) {
-            refreshStatus("\n❌ Tarama hatası: ${e.message}")
-        }
+        return "$listener\n" +
+            "Dinleyici bağlı: ${if (connected) "✅ evet" else "❌ hayır"}\n" +
+            "$insta\n" +
+            "Motor: $server\n" +
+            "Kuyruktaki mesaj: $queued\n" +
+            "Yakalanan gerçek mesaj: $captured\n\n" +
+            "Son yakalananlar:\n$recentTxt$extra"
     }
 
     private fun refreshStatus(extra: String = "") {
         if (::statusView.isInitialized) statusView.text = statusText(extra)
+        if (::bridgeView.isInitialized) bridgeView.text = bridgeText()
+    }
+
+    /** GERÇEK TEST: aktif bildirimleri tara (BridgeClient ile aynı mantık). */
+    private fun runRealInstagramTest() {
+        val scan = BridgeClient.scanActiveNotifications(this)
+        if (!scan.optBoolean("ok")) {
+            val err = scan.optString("error")
+            val msg = when (err) {
+                "instagram_yok" -> "\n❌ Instagram kurulu değil — önce Instagram'ı kur/giriş yap."
+                "dinleyici_kapali" -> "\n❌ Bildirim erişimi kapalı — üstteki düğmeden aç."
+                "dinleyici_bagli_degil" -> "\n⚠️ Dinleyici açık ama bağlı değil. Ayarlardan kapatıp tekrar aç."
+                else -> "\n❌ Tarama hatası: $err"
+            }
+            refreshStatus(msg)
+            return
+        }
+        val found = scan.optInt("found")
+        if (found == 0) {
+            refreshStatus("\n⚠️ Şu an aktif Instagram bildirimi yok. Başka hesaptan kendine DM at, bildirim düşünce tekrar bas.")
+            return
+        }
+        val items = scan.optJSONArray("messages") ?: org.json.JSONArray()
+        val lines = (0 until items.length()).joinToString("\n") { i ->
+            val o: JSONObject = items.optJSONObject(i) ?: JSONObject()
+            "• ${o.optString("sender")}: ${o.optString("text")}"
+        }
+        refreshStatus("\n✅ GERÇEK TEST OK — $found mesaj çözüldü:\n$lines")
     }
 
     /** Gömülü test: sahte olayı kuyruğa+sunucuya aynen gerçek mesaj yolundan gönderir. */
@@ -191,7 +309,6 @@ class MainActivity : Activity() {
         }
         ArchiveStore.enqueue(this, listOf(ev), recordHistory = false)
         refreshStatus("\n⏳ Test mesajı gönderiliyor…")
-        // flush arka planda; sonucu bir süre sonra kuyruk sayısına göre bildir
         main.postDelayed({
             val q = ArchiveStore.queueSize(this)
             val msg = if (q == 0) "\n✅ Test OK: mesaj sunucuya ulaştı (motorda search: TEST)"
