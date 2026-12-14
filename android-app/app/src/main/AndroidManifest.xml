@@ -4,6 +4,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 11+ paket gorunurlugu: Instagram'i gorebilmek icin gerekli.
+         Yoksa getPackageInfo "yok" doner (v2'deki instagram_installed:false bug'i). -->
+    <queries>
+        <package android:name="com.instagram.android" />
+    </queries>
+
     <application
         android:label="DM Arşiv"
         android:theme="@style/AppTheme"
