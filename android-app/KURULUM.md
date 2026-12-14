@@ -63,11 +63,22 @@ node arsiv.mjs bridge-status                   # cihaz durumu + son komut sonuç
 - İsteğe bağlı güvenlik: motorda `BRIDGE_TOKEN=...` env'i set et, aynı token'ı
   uygulamada "Köprü token'ı"na yaz. Set etmezsen köprü LAN'da açık kalır — güvenmediğin ağda kullanma.
 
+## Medya yakalama (v0.2)
+- Uygulamada **"📷 Bildirim medyası yakalamayı aç/kapat"** düğmesi var (varsayılan açık).
+- Bildirim küçük resim/ek taşırsa bayt telefona (`filesDir/medya/`) ve motora
+  (`sohbetler/<kişi>/medya/`) kaydedilir; `.txt`'e `📷image:<sha8>` düşer,
+  `stats` çıktısında medya sayısı görünür.
+- Bayt bildirimde yoksa (tek bakışlıkta tipik) dosya gelmez ama olay
+  `[tek bakışlık medya olabilir]` + `missing-bytes` iziyle arşivlenir.
+- Köprüden `node arsiv.mjs bridge-send scan_media` ile aktif bildirimleri aynı
+  medya hattıyla taratabilirsin.
+
 ## Bilinen sınırlar (dürüst liste)
 - Sohbet **ekranda açıkken** gelen mesaj için bildirim düşmeyebilir → yakalanmaz.
 - Sessize alınmış sohbet / gizli önizleme → yakalanmaz.
 - Fotoğraf bildirimi genelde dosyanın kendisini içermez; sistem dosyayı verirse işlenir,
-  vermezse sadece metin kayda geçer.
+  vermezse sadece metin kayda geçer. Gelen küçük resim orijinal kalitede değildir.
 - **Tek bakışlık (view-once) medya bypass edilmez.** Yakalanamayan yakalanamaz.
+  (İzlerken kaydetme = Kademe 1 tasarımı PLAN.md'de, kodlanmadı.)
 - Vanish mode (kaybolan mesaj) bildirim davranışı Instagram sürümüne göre değişir.
 - İzin açılmadan **önceki** mesajlar geriye dönük gelmez.

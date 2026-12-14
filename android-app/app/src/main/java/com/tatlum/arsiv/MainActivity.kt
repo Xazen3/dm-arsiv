@@ -145,6 +145,12 @@ class MainActivity : Activity() {
         root.addView(styledButton("🔍 GERÇEK TEST: aktif Instagram bildirimlerini tara", cPink) {
             runRealInstagramTest()
         })
+        root.addView(spacer(pd(8f)))
+        root.addView(styledButton("📷 Bildirim medyası yakalamayı aç/kapat", cGreen) {
+            val now = !ArchiveStore.mediaEnabled(this)
+            ArchiveStore.setMediaEnabled(this, now)
+            refreshStatus("\n📷 Bildirim medyası yakalama: " + (if (now) "AÇIK ✅" else "KAPALI ⛔"))
+        })
         root.addView(spacer(pd(14f)))
 
         // --- Kısayollar ---
@@ -169,7 +175,8 @@ class MainActivity : Activity() {
                 • Köprü: motorda "bridge-send scan_notifications" yazarsan bu telefon uzaktan tarama yapar, sonucu bridge-status ile görürsün.
                 • GERÇEK TEST için başka hesaptan kendine DM at, bildirim düşünce düğmeye bas.
 
-                Sınırlar: eski mesajlar çekilemez; sohbet açıkken/sessizdeyken bildirim düşmezse yakalanmaz; tek bakışlık fotoğraf gelmez.
+                📷 Medya: Instagram bildirimin içinde küçük resim/ek taşırsa aynen saklanır + motora gönderilir (sohbetler/<kişi>/medya/). Bayt bildirimde yoksa dosya gelmez; "tek bakışlık olabilir" diye işaretli yer tutucu kayda geçer — tek bakışlık medyanın kilidi kırılmaz.
+                Sınırlar: eski mesajlar çekilemez; sohbet açıkken/sessizdeyken bildirim düşmezse yakalanmaz.
             """.trimIndent()
             textSize = 12f
             setTextColor(cMuted)
@@ -254,12 +261,15 @@ class MainActivity : Activity() {
         val recent = ArchiveStore.recentCaptured(this, 5)
         val recentTxt = if (recent.isEmpty()) "(henüz gerçek mesaj yakalanmadı)"
                         else recent.joinToString("\n")
+        val mediaOn = ArchiveStore.mediaEnabled(this)
+        val mediaN = ArchiveStore.mediaCount(this)
         return "$listener\n" +
             "Dinleyici bağlı: ${if (connected) "✅ evet" else "❌ hayır"}\n" +
             "$insta\n" +
             "Motor: $server\n" +
             "Kuyruktaki mesaj: $queued\n" +
-            "Yakalanan gerçek mesaj: $captured\n\n" +
+            "Yakalanan gerçek mesaj: $captured\n" +
+            "📷 Medya yakalama: ${if (mediaOn) "✅ açık" else "⛔ kapalı"} | telefonda saklanan medya: $mediaN\n\n" +
             "Son yakalananlar:\n$recentTxt$extra"
     }
 

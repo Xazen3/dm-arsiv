@@ -108,6 +108,26 @@ instagram-arsiv/
 - Tek bakışlık / kaybolan medya: **bypass yok.** Instagram bunu bilerek desteklemez;
   bildirimde sadece yer tutucu görünürse sistem “medya (tek bakışlık olabilir)” yazar.
 
+### Tek-gönderimlik medya özelliği — kademe tasarımı (2026-12-14)
+- **Kademe 0 — Bildirimde ne varsa o (KODLANDI, v0.2):**
+  `MediaCapture.kt` her Instagram bildiriminden bayt çıkarır: BigPicture/`EXTRA_PICTURE`
+  bitmap'i ve MessagingStyle ekleri (`dataUri`). Bayt telefonda `filesDir/medya/<sha16>`
+  olarak saklanır, olayla birlikte base64+sha256 gönderilir; motor `saveInlineMedia`
+  ile sihirli-bayt kontrolünden geçirip `sohbetler/<konusma>/medya/` altına yazar,
+  `.txt`'e `📷image:<sha8>` notu düşer. Bayt yoksa dosyayı uydurmaz: olay
+  `[tek bakışlık medya olabilir]` + `media.status=missing-bytes` + `ephemeral=1` olarak
+  arşivlenir, yani **iz kalır, dosya yok** — dürüst kayıt.
+  Metinsiz mesajlar eskiden atlanıyordu; artık medya/şüphe varsa yer tutucuyla geçiyor.
+  Küçük resim = çoğunlukla düşük çözünürlük önizlemedir, orijinal dosya değildir.
+- **Kademe 1 — Kullanıcı izlerken kaydet (TASARIM, kodlanmadı):**
+  Kullanıcı tek bakışlık fotoğrafı Instagram'da açtığı anda, önceden verdiği tek-seferlik
+  MediaProjection izniyle ekran kaydı → video dosyası → aynı medya hattından arşiv.
+  Her oturumda Android izin penceresi çıkar; Instagram kaybolan medya ekran
+  görüntüsünü karşıya bildirebilir. İstekte kodlanırsa opt-in + görünür kayıt
+  göstergesi şart. Kanıt/taciz kaydı gibi meşru kullanım da bu kademede.
+- **Reddedilenler:** Instagram önbellek kazıma, süreli CDN URL'si yakalama,
+  hook/Frida ile kilit kırma — kırılgan, hesap riski, "bypass yok" kararına aykırı.
+
 ## 4. Plan
 
 ### Faz 0 — Karar (30 dk)

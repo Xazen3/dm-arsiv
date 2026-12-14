@@ -4,7 +4,7 @@
 // Yerel mesaj asla silinmez; uzaktan silinme remote_missing olarak isaretlenir.
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, appendFileSync, existsSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, appendFileSync, existsSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS media(
   id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'image',
   url TEXT, local_path TEXT, sha256 TEXT, status TEXT NOT NULL DEFAULT 'recorded');
 `);
+// media sema gocu: mime/boyut/kaybolan-suphesi/kaynak (eski DB'lerde sutun yoksa ekle)
+{
+  const cols = db.prepare("PRAGMA table_info(media)").all().map(r => r.name);
+  for (const [name, def] of [["mime", "TEXT"], ["byte_size", "INTEGER"],
+                             ["ephemeral", "INTEGER NOT NULL DEFAULT 0"], ["origin", "TEXT"]])
+    if (!cols.includes(name)) db.exec(`ALTER TABLE media ADD COLUMN ${name} ${def}`);
+}
 
 const sha = s => createHash("sha256").update(s).digest("hex");
 const nowISO = () => new Date().toISOString();
@@ -63,6 +70,16 @@ function bridgeAuthOk(req, u) {
   if (!expected) return true;
   return req.headers["x-bridge-token"] === expected || u.searchParams.get("token") === expected;
 }
+const MAX_BODY_BYTES = 25 * 1024 * 1024; // base64 medya icin rahat ust sinir
+async function readBody(req) {
+  let body = "", n = 0;
+  for await (const ch of req) {
+    n += ch.length;
+    if (n > MAX_BODY_BYTES) return null;
+    body += ch;
+  }
+  return body;
+}
 
 function parseTs(ev) {
   const raw = ev.timestamp ?? ev.ts ?? Date.now();
@@ -84,6 +101,36 @@ function getConv(ev) {
   db.prepare("INSERT INTO conversations(chat_key,display_name,folder,created_at,updated_at) VALUES(?,?,?,?,?)")
     .run(chatKey, display, folder, nowISO(), nowISO());
   return db.prepare("SELECT * FROM conversations WHERE chat_key=?").get(chatKey);
+}
+
+// Inline medya (telefondan base64): sihirli baytlarla tur tahmin et, guvenme mime'a.
+function sniffMime(buf) {
+  if (!buf || buf.length < 4) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8) return "image/jpeg";
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
+  if (buf.toString("ascii", 0, 4) === "GIF8") return "image/gif";
+  if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  if (buf.toString("ascii", 4, 8) === "ftyp") return "video/mp4";
+  return null;
+}
+const EXT_FOR_MIME = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+  "image/gif": ".gif", "video/mp4": ".mp4", "video/webm": ".webm" };
+function extForMime(mime, kind) {
+  return EXT_FOR_MIME[mime] || (kind === "video" ? ".mp4" : ".jpg");
+}
+const MAX_INLINE_MEDIA_BYTES = 12 * 1024 * 1024; // cozulus sonrasi sinir
+
+// data_base64 -> sohbet/medya/<sha16>.<ext>; donus [yol, sha256, mime, boyut] ya da hata firlatir.
+function saveInlineMedia(b64, declaredMime, kind, dir) {
+  const buf = Buffer.from(String(b64), "base64");
+  if (!buf.length) throw new Error("bos medya");
+  if (buf.length > MAX_INLINE_MEDIA_BYTES) throw new Error("medya cok buyuk: " + buf.length);
+  const mime = sniffMime(buf) || declaredMime || (kind === "video" ? "video/mp4" : "image/jpeg");
+  const h = sha(buf);
+  mkdirSync(dir, { recursive: true });
+  const p = join(dir, h.slice(0, 16) + extForMime(mime, kind));
+  if (!existsSync(p)) writeFileSync(p, buf);
+  return [p, h, mime, buf.length];
 }
 
 async function downloadMedia(url, dir) {
@@ -111,13 +158,16 @@ async function ingest(ev, { download = false } = {}) {
   }
   if (ev.is_deleted) return ["delete-event", markDeleted(conv, platformId)];
 
-  const dedup = sha(`${conv.chat_key}|${sender}|${ts}|${text}`);
+  const mediaList = Array.isArray(ev.media) ? ev.media : [];
+  // Metinsiz foto mesajlari ayni saniyede strlesmesin: medya parmak izi dedup'a girer.
+  const mediaFp = mediaList.map(m => m.sha256 || m.url || m.kind || m.type || "media").join(",");
+  const dedup = sha(`${conv.chat_key}|${sender}|${ts}|${text}|${mediaFp}`);
   const dup = db.prepare("SELECT id FROM messages WHERE dedup_hash=?").get(dedup);
   if (dup) return ["duplicate", dup.id];
 
   const prev = db.prepare("SELECT row_hash FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1").get(conv.id);
   const prevHash = prev?.row_hash || "";
-  const rowHash = sha(`${prevHash}|${conv.chat_key}|${sender}|${ts}|${text}|${platformId || ""}`);
+  const rowHash = sha(`${prevHash}|${conv.chat_key}|${sender}|${ts}|${text}|${platformId || ""}|${mediaFp}`);
   const info = db.prepare(`INSERT INTO messages(conversation_id,platform_message_id,sender_name,sender_id,text,ts,source,
     dedup_hash,prev_hash,row_hash,raw_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(conv.id, platformId && String(platformId), sender, ev.sender_id || null, text, ts,
@@ -125,18 +175,37 @@ async function ingest(ev, { download = false } = {}) {
   const msgId = Number(info.lastInsertRowid);
   const chatDir = join(CHATS_DIR, conv.folder);
 
-  for (const m of ev.media || []) {
-    let localPath = null, h = null, status = "recorded";
-    if (download && m.url) {
-      try { [localPath, h] = await downloadMedia(m.url, join(chatDir, "medya")); status = "downloaded"; }
-      catch (e) { status = "download-failed: " + e.message; }
+  const mediaNotes = [];
+  for (const m of mediaList) {
+    const kind = m.kind || m.type || "image";
+    const ephemeral = (ev.ephemeral_suspected || m.ephemeral) ? 1 : 0;
+    let localPath = null, h = null, status = "recorded", mime = m.mime || null, size = m.size ?? null;
+    if (typeof m.data_base64 === "string" && m.data_base64) {
+      // Telefondan gelen byte: once telefonda saklandi, burada arsive yazilir.
+      try {
+        [localPath, h, mime, size] = saveInlineMedia(m.data_base64, mime, kind, join(chatDir, "medya"));
+        status = "inline-saved";
+        mediaNotes.push(`📷${kind}:${h.slice(0, 8)}${EXT_FOR_MIME[mime] || ""}`);
+      } catch (e) { status = "inline-failed: " + e.message; mediaNotes.push(`⚠️${kind}(kayit hatasi)`); }
+    } else if (download && m.url) {
+      try {
+        [localPath, h] = await downloadMedia(m.url, join(chatDir, "medya")); status = "downloaded";
+        try { size = statSync(localPath).size; } catch {}
+        mediaNotes.push(`📷${kind}:${h.slice(0, 8)}`);
+      } catch (e) { status = "download-failed: " + e.message; mediaNotes.push(`⚠️${kind}(inemedi)`); }
+    } else if (m.url) {
+      status = "recorded-url"; mediaNotes.push(`${kind}(sadece-url)`);
+    } else {
+      // Bayt bildirimde yok (tek bakislikta tipik): dosya yok ama iz var.
+      status = "missing-bytes"; mediaNotes.push(`⚠️${kind}(bayt-yok)`);
     }
-    db.prepare("INSERT INTO media(message_id,kind,url,local_path,sha256,status) VALUES(?,?,?,?,?,?)")
-      .run(msgId, m.kind || m.type || "image", m.url || null, localPath, h, status);
+    if (ephemeral) mediaNotes.push("tek-gonderimlik-suphesi");
+    db.prepare("INSERT INTO media(message_id,kind,url,local_path,sha256,status,mime,byte_size,ephemeral,origin) VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run(msgId, kind, m.url || null, localPath, h || m.sha256 || null, status, mime, size, ephemeral, m.origin || ev.source || null);
   }
 
   mkdirSync(chatDir, { recursive: true });
-  const mediaNote = ev.media?.length ? ` [medya: ${ev.media.map(m => m.kind || m.type || "image").join(",")}]` : "";
+  const mediaNote = mediaNotes.length ? ` [medya: ${mediaNotes.join(", ")}]` : "";
   appendFileSync(join(chatDir, ts.slice(0, 10) + ".txt"), `[${ts}] ${sender}: ${text}${mediaNote}\n`, "utf8");
   db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(nowISO(), conv.id);
   return ["added", msgId];
@@ -204,11 +273,16 @@ if (cmd === "ingest") {
   const c = db.prepare("SELECT COUNT(*) n FROM conversations").get().n;
   const m = db.prepare("SELECT COUNT(*) n FROM messages").get().n;
   const d = db.prepare("SELECT COUNT(*) n FROM messages WHERE remote_missing=1").get().n;
-  console.log(`sohbet: ${c} | mesaj: ${m} | uzaktan kaybolan: ${d}`);
+  const md = db.prepare("SELECT COUNT(*) n FROM media").get().n;
+  const ep = db.prepare("SELECT COUNT(*) n FROM media WHERE ephemeral=1").get().n;
+  console.log(`sohbet: ${c} | mesaj: ${m} | uzaktan kaybolan: ${d} | medya: ${md} (tek-gonderimlik suphesi: ${ep})`);
 } else if (cmd === "serve") {
   const port = Number(arg) || 8787;
   const token = process.env.VERIFY_TOKEN || "degistir-bunu";
   const deliveredCmds = new Set();
+  const deliveredFile = join(BRIDGE_DIR, "delivered.json");
+  try { for (const id of JSON.parse(readFileSync(deliveredFile, "utf8"))) deliveredCmds.add(id); } catch {}
+  const saveDelivered = () => { try { writeFileSync(deliveredFile, JSON.stringify([...deliveredCmds].slice(-500))); } catch {} };
   http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://x");
     if (req.method === "GET" && u.pathname === "/webhook") {
@@ -217,22 +291,24 @@ if (cmd === "ingest") {
       return res.end(ok ? (u.searchParams.get("hub.challenge") || "") : "forbidden");
     }
     if (req.method === "POST" && u.pathname === "/webhook") {
-      let body = "";
-      for await (const ch of req) body += ch;
+      const body = await readBody(req);
+      if (body === null) { res.writeHead(413); return res.end("body too large"); }
       try { console.log(await ingestAny(JSON.parse(body), {})); } catch (e) { console.error(e); }
       res.writeHead(200); return res.end("OK");
     }
     if (req.method === "POST" && u.pathname === "/ingest") { // bildirim dinleyiciden tek olay
-      let body = "";
-      for await (const ch of req) body += ch;
+      // BRIDGE_TOKEN set ise ingest de token ister; set degilse geri uyumlu acik (LAN-ozel varsayim).
+      if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
+      const body = await readBody(req);
+      if (body === null) { res.writeHead(413); return res.end("body too large"); }
       try { console.log(await ingestAny(JSON.parse(body), {})); } catch (e) { console.error(e); }
       res.writeHead(200); return res.end("OK");
     }
     // --- Köprü uçları ---
     if (req.method === "POST" && u.pathname === "/bridge/status") { // telefon kalp atışı + komut teslimi
       if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
-      let body = "";
-      for await (const ch of req) body += ch;
+      const body = await readBody(req);
+      if (body === null) { res.writeHead(413); return res.end("body too large"); }
       try {
         const st = JSON.parse(body || "{}");
         const device = sanitizeDevice(st.device);
@@ -240,14 +316,15 @@ if (cmd === "ingest") {
         const pending = readJsonl(BRIDGE_CMDS)
           .filter(c => !deliveredCmds.has(c.id) && (!c.target || c.target === "all" || c.target === device));
         for (const c of pending) deliveredCmds.add(c.id);
+        if (pending.length) saveDelivered(); // motor restart'ta ayni komutu iki kez teslim etme
         res.writeHead(200, { "Content-Type": "application/json" });
         return res.end(JSON.stringify({ commands: pending }));
       } catch (e) { res.writeHead(400); return res.end(String(e)); }
     }
     if (req.method === "POST" && u.pathname === "/bridge/result") { // komut sonucu
       if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
-      let body = "";
-      for await (const ch of req) body += ch;
+      const body = await readBody(req);
+      if (body === null) { res.writeHead(413); return res.end("body too large"); }
       try {
         appendFileSync(BRIDGE_RESULTS, JSON.stringify({ ...JSON.parse(body || "{}"), server_seen_at: nowISO() }) + "\n", "utf8");
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -256,11 +333,11 @@ if (cmd === "ingest") {
     }
     if (req.method === "POST" && u.pathname === "/bridge/command") { // HTTP ile komut birak (CLI dosyasiz yol)
       if (!bridgeAuthOk(req, u)) { res.writeHead(401); return res.end("unauthorized"); }
-      let body = "";
-      for await (const ch of req) body += ch;
+      const body = await readBody(req);
+      if (body === null) { res.writeHead(413); return res.end("body too large"); }
       try {
         const b = JSON.parse(body || "{}");
-        const allowed = ["ping", "get_status", "scan_notifications", "self_test"];
+        const allowed = ["ping", "get_status", "scan_notifications", "scan_media", "self_test"];
         if (!allowed.includes(b.cmd)) { res.writeHead(400); return res.end("bilinmeyen komut: " + b.cmd); }
         const cmd = bridgeQueueCommand(b.cmd, b.target || "all");
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -295,5 +372,5 @@ if (cmd === "ingest") {
   console.log("--- son komut sonuclari ---");
   for (const r of results) console.log(JSON.stringify(r));
 } else {
-  console.log("kullanim: node arsiv.mjs ingest <dosya.jsonl> [--download-media] | mark-missing --chat-id <id> <ids.txt> | search <kelime> | stats | serve [port] | bridge-send <ping|get_status|scan_notifications|self_test> [cihaz] | bridge-status");
+  console.log("kullanim: node arsiv.mjs ingest <dosya.jsonl> [--download-media] | mark-missing --chat-id <id> <ids.txt> | search <kelime> | stats | serve [port] | bridge-send <ping|get_status|scan_notifications|scan_media|self_test> [cihaz] | bridge-status");
 }

@@ -67,6 +67,23 @@ object ArchiveStore {
         }
     }
 
+    // --- Medya yakalama ayari (bildirimde byte varsa telefonda sakla + motora gonder) ---
+    const val KEY_MEDIA_ENABLED = "media_enabled"
+
+    fun mediaEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MEDIA_ENABLED, true)
+
+    fun setMediaEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_MEDIA_ENABLED, enabled).apply()
+    }
+
+    /** Telefonda saklanmis medya dosyasi sayisi (filesDir/medya). */
+    fun mediaCount(ctx: Context): Int = try {
+        MediaCapture.mediaDir(ctx.applicationContext).listFiles()?.size ?: 0
+    } catch (_: Exception) { 0 }
+
     fun historyFile(ctx: Context): File = File(ctx.filesDir, "arsiv_gecmis.jsonl")
 
     /** Son yakalanan GERCEK olaylar (self-test haric). Kuyruk bosalsa da gorunur. */
@@ -92,6 +109,15 @@ object ArchiveStore {
     fun flushAsync(ctx: Context) {
         val appCtx = ctx.applicationContext
         executor.execute { flush(appCtx) }
+    }
+
+    /**
+     * Kuyrugu senkron bosaltmayi dene. BridgeClient kalp atisinda cagirir:
+     * motor kapaliyken yakalanan mesaj, motor geri acilinca bir sonraki
+     * bildirimi beklemeden gitsin (v3'teki "kuyruk takili kalir" boslugu).
+     */
+    fun flushNow(ctx: Context) {
+        try { flush(ctx.applicationContext) } catch (_: Exception) { }
     }
 
     fun queueSize(ctx: Context): Int {
@@ -133,6 +159,9 @@ object ArchiveStore {
                 readTimeout = 3000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
+                // Motorda BRIDGE_TOKEN set ise /ingest de ayni token'i ister (opsiyonel, geri uyumlu).
+                val tok = bridgeToken(ctx)
+                if (tok.isNotBlank()) setRequestProperty("X-Bridge-Token", tok)
             }
             conn.outputStream.use { it.write(line.toByteArray(Charsets.UTF_8)) }
             val ok = conn.responseCode in 200..299

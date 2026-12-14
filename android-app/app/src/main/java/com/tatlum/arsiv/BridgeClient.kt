@@ -82,6 +82,8 @@ object BridgeClient {
             put("listener_connected", ArchiveNotificationListener.instance != null)
             put("queue_size", ArchiveStore.queueSize(appCtx))
             put("captured_count", ArchiveStore.capturedCount(appCtx))
+            put("media_capture_enabled", ArchiveStore.mediaEnabled(appCtx))
+            put("media_saved_count", ArchiveStore.mediaCount(appCtx))
             put("recent_captured", recent)
             if (results.length() > 0) put("command_results", results)
         }
@@ -156,7 +158,7 @@ object BridgeClient {
                     put("ok", true)
                     put("status", buildStatus(ctx))
                 }
-                "scan_notifications" -> result.apply {
+                "scan_notifications", "scan_media" -> result.apply {
                     val scan = scanActiveNotifications(ctx)
                     put("ok", scan.optBoolean("ok"))
                     put("scan", scan)
@@ -190,6 +192,9 @@ object BridgeClient {
         val appCtx = ctx.applicationContext
         val base = bridgeBase(appCtx)
         if (base.isBlank()) return false
+        // Motor kapaliyken kuyruga giren olaylari motor geri acilinca bosalt
+        // (v3'te flush sadece yeni olayda/yeniden baglanmada calisiyordu).
+        ArchiveStore.flushNow(appCtx)
         val token = ArchiveStore.bridgeToken(appCtx)
         val drained = drainResults()
         val status = buildStatus(appCtx, drained)
