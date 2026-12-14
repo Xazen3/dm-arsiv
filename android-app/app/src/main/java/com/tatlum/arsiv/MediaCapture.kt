@@ -29,7 +29,7 @@ import java.security.MessageDigest
  *    bildirimde resim olmayabilir; o durumda olay yine de "[medya]" yer
  *    tutucusu + ephemeral_suspected isaretiyle arsivlenir (iz kalir, dosya yok).
  *  - Video akisi bildirimde tasinmaz; sadece ek URI'si gercekten gelirse
- *    (mime video/*) bayt kopyalanir, yoksa yer tutucu kalir.
+ *    (mime video ile basliyorsa) bayt kopyalanir, yoksa yer tutucu kalir.
  *  - Karsinin tek bakislik medyasini Instagram'in kilidini kirarak acma
  *    (cache kazima / nohook / ekran goruntusu hilesi) bu projede YOK —
  *    PLAN.md'deki "bypass yok" karari gecerli. (Kademe 1 MediaProjection
